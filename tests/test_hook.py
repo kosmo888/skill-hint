@@ -155,3 +155,29 @@ def test_active_hits_are_never_labelled_archived(plugin, tmp_path, monkeypatch):
     assert result is not None
     line = next(l for l in result["context"].splitlines() if l.startswith("- pdf:"))
     assert "archived" not in line and "已归档" not in line
+
+
+def test_settings_edit_lands_without_a_restart(plugin, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    cfg = home / "config.yaml"
+    cfg.write_text("plugins: {}\n", encoding="utf-8")
+    write_skill(home / "skills", "pdf", "name: pdf\ndescription: PDF files: create, read, merge, fill, OCR.", "")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    ctx = FakeCtx({"enabled": True})
+    plugin.register(ctx)
+    hook = ctx.hooks["pre_llm_call"]
+    assert hook(user_message="merge these pdf files") is not None
+
+    # A later settings edit: the file's mtime moves and the context reports the new value.
+    ctx._settings["enabled"] = False
+    import os
+
+    st = cfg.stat()
+    os.utime(cfg, (st.st_atime, st.st_mtime + 10))
+    assert hook(user_message="merge these pdf files") is None
+
+
+def test_missing_config_file_never_blocks_hints(plugin, wired):
+    hook = wired()
+    assert hook(user_message="merge these pdf files") is not None

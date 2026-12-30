@@ -222,11 +222,38 @@ class _IndexCache:
 
 _CACHE: _IndexCache | None = None
 _CONFIG: _Config | None = None
+_CTX: Any = None
+_CFG_MTIME: float = 0.0
 
 
 def _is_archived(path: str) -> bool:
     """True when the skill sits under a ``.archive`` directory."""
     return ".archive" in Path(path).parts
+
+
+def _config_stamp() -> float:
+    try:
+        return (_hermes_home() / "config.yaml").stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _refresh_if_config_changed() -> None:
+    """Re-read settings when config.yaml changes.
+
+    register() runs once per process, so a settings edit would otherwise need a
+    gateway restart to land. One stat() per turn is cheaper than that.
+    """
+    global _CONFIG, _CACHE, _CFG_MTIME
+    try:
+        stamp = _config_stamp()
+        if not stamp or stamp == _CFG_MTIME or _CTX is None:
+            return
+        _CFG_MTIME = stamp
+        _CONFIG = _Config(_collect_config(_CTX))
+        _CACHE = _IndexCache(_CONFIG)
+    except Exception:
+        logger.debug("skill-hint: config refresh failed", exc_info=True)
 
 
 # ── hook ──────────────────────────────────────────────────────────────────
@@ -253,6 +280,7 @@ def _extract_text(message: Any) -> str:
 
 
 def _on_pre_llm_call(**kwargs: Any):
+    _refresh_if_config_changed()
     cfg = _CONFIG
     cache = _CACHE
     if cfg is None or cache is None or not cfg.enabled:
@@ -300,7 +328,9 @@ def _on_pre_llm_call(**kwargs: Any):
 
 
 def register(ctx: Any) -> None:
-    global _CACHE, _CONFIG
+    global _CACHE, _CONFIG, _CTX, _CFG_MTIME
+    _CTX = ctx
+    _CFG_MTIME = _config_stamp()
     _CONFIG = _Config(_collect_config(ctx))
     _CACHE = _IndexCache(_CONFIG)
     ctx.register_hook("pre_llm_call", _on_pre_llm_call)
