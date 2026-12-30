@@ -75,6 +75,7 @@ Every setting is exposed through the plugin schema, so it is editable from `herm
 | `aliases_file` | `""` | path to an `alias: skill-name` map; defaults to `$HERMES_HOME/skill-hint-aliases.yaml` |
 | `extra_skill_roots` | `""` | comma-separated extra skill directories |
 | `language` | `auto` | `auto` follows the user's message; or force `en` / `zh` |
+| `mark_archived` | `true` | append a short "archived" note to hits that live under `.archive/` |
 
 `min_score` is on the BM25 scale and therefore grows with library size; the plugin scales it down
 automatically for libraries under ~150 skills so a fresh install does not go silent.
@@ -106,6 +107,12 @@ silently, so a rename never breaks the turn.
 `extra_skill_roots`. **Symlinked skill directories are followed** — a common layout
 (`~/.hermes/skills/foo -> ~/dotfiles/skills/foo`) used to make whole families of skills invisible
 to naive scanners, including the one this plugin started as.
+
+Hermes keeps archived skills out of the system-prompt index, so they cost no tokens per turn but
+also never get auto-suggested; pointing `extra_skill_roots` at `$HERMES_HOME/skills/.archive`
+brings them back into discovery at zero steady-state cost (a hint is only injected on a hit).
+Hits that resolve to a `.archive/` path are labelled, because `skill_view` still loads them while
+the skill index they are missing from would read as "no such skill".
 
 Per skill it reads the front-matter `name` and `description` (including `|` and `>` block
 scalars) plus the first 1000 characters of the body with fenced code stripped. Name terms are

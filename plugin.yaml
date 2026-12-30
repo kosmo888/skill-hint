@@ -73,3 +73,8 @@ config_schema:
     label: "Hint language"
     description: "auto (follow the user's message) · en · zh"
     choices: ["auto", "en", "zh"]
+  mark_archived:
+    type: bool
+    default: true
+    label: "Label archived skills"
+    description: "When a hit lives under .archive/, append a short note that it is archived and still loads via skill_view."

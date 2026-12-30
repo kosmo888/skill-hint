@@ -52,6 +52,7 @@ _DEFAULTS: dict[str, Any] = {
     "aliases_file": "",
     "extra_skill_roots": "",
     "language": "auto",
+    "mark_archived": True,
 }
 
 # Inputs that never need a skill hint.
@@ -66,6 +67,13 @@ _HEADER_EN = (
     "before acting (auto-matched, may be wrong):"
 )
 _HEADER_ZH = "[skill-hint] 这句话可能对应下面技能，动手前先 skill_view 加载确认（自动匹配，未必准）："
+
+# Appended to a hit that lives under ``.archive``. Hermes hides archived skills
+# from the system-prompt index (so they cost nothing per turn) but still loads
+# them via skill_view; without the label the model reads a name that is absent
+# from <available_skills> as "no such skill".
+_ARCHIVED_EN = " [archived — not in the skill index; skill_view still loads it]"
+_ARCHIVED_ZH = "（已归档，skill_view 可直接加载）"
 
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
@@ -101,14 +109,18 @@ class _Config:
             part.strip() for part in str(cfg["extra_skill_roots"] or "").split(",") if part.strip()
         ]
         self.language = str(cfg["language"] or "auto").strip().lower()
+        self.mark_archived = _as_bool(cfg["mark_archived"])
+
+    def wants_zh(self, text: str) -> bool:
+        if self.language == "zh":
+            return True
+        if self.language == "en":
+            return False
+        cjk = len(_CJK_RE.findall(text))
+        return bool(cjk and cjk / max(1, len(text)) > 0.10)
 
     def header(self, text: str) -> str:
-        if self.language == "zh":
-            return _HEADER_ZH
-        if self.language == "en":
-            return _HEADER_EN
-        cjk = len(_CJK_RE.findall(text))
-        return _HEADER_ZH if cjk and cjk / max(1, len(text)) > 0.10 else _HEADER_EN
+        return _HEADER_ZH if self.wants_zh(text) else _HEADER_EN
 
 
 def _as_bool(value: Any) -> bool:
@@ -212,6 +224,11 @@ _CACHE: _IndexCache | None = None
 _CONFIG: _Config | None = None
 
 
+def _is_archived(path: str) -> bool:
+    """True when the skill sits under a ``.archive`` directory."""
+    return ".archive" in Path(path).parts
+
+
 # ── hook ──────────────────────────────────────────────────────────────────
 def _extract_text(message: Any) -> str:
     """The hook may hand us a plain string or multimodal content parts."""
@@ -261,10 +278,15 @@ def _on_pre_llm_call(**kwargs: Any):
             return None
 
         lines = [cfg.header(text)]
+        zh = cfg.wants_zh(text)
         budget = cfg.max_context_chars - len(lines[0]) - 1
         for _score, name, description in hits:
             desc = description if len(description) <= 110 else description[:107].rstrip() + "…"
-            line = f"- {name}: {desc}"
+            doc = index.by_name.get(name)
+            suffix = ""
+            if cfg.mark_archived and doc is not None and _is_archived(doc.path):
+                suffix = _ARCHIVED_ZH if zh else _ARCHIVED_EN
+            line = f"- {name}: {desc}{suffix}"
             if len(line) + 1 > budget:
                 break
             lines.append(line)

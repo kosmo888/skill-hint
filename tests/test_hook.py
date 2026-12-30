@@ -106,3 +106,52 @@ def test_index_is_cached_between_turns(plugin, wired, monkeypatch):
     built = plugin._CACHE._index
     hook(user_message="merge these pdf files")
     assert plugin._CACHE._index is built
+
+
+def _archived_home(plugin, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    write_skill(home / "skills", "pdf", "name: pdf\ndescription: PDF files: create, read, merge, fill, OCR.", "")
+    write_skill(
+        home / "skills" / ".archive",
+        "ocr-old",
+        "name: ocr-old\ndescription: Scan OCR for scanned PDFs and images.",
+        "",
+    )
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    ctx = FakeCtx({"extra_skill_roots": str(home / "skills" / ".archive")})
+    plugin.register(ctx)
+    return ctx.hooks["pre_llm_call"], ctx
+
+
+def test_archived_hit_is_labelled(plugin, tmp_path, monkeypatch):
+    hook, _ = _archived_home(plugin, tmp_path, monkeypatch)
+    result = hook(user_message="run OCR on this scanned PDF")
+    assert result is not None
+    line = next(l for l in result["context"].splitlines() if l.startswith("- ocr-old"))
+    assert "[archived" in line
+
+
+def test_archived_label_follows_the_hint_language(plugin, tmp_path, monkeypatch):
+    hook, _ = _archived_home(plugin, tmp_path, monkeypatch)
+    result = hook(user_message="帮我跑一下这个扫描 PDF 的 OCR")
+    assert result is not None
+    line = next(l for l in result["context"].splitlines() if l.startswith("- ocr-old"))
+    assert "已归档" in line
+
+
+def test_archived_label_can_be_turned_off(plugin, tmp_path, monkeypatch):
+    hook, ctx = _archived_home(plugin, tmp_path, monkeypatch)
+    ctx._settings["mark_archived"] = False
+    plugin.register(ctx)
+    result = hook(user_message="run OCR on this scanned PDF")
+    assert result is not None
+    line = next(l for l in result["context"].splitlines() if l.startswith("- ocr-old"))
+    assert "archived" not in line
+
+
+def test_active_hits_are_never_labelled_archived(plugin, tmp_path, monkeypatch):
+    hook, _ = _archived_home(plugin, tmp_path, monkeypatch)
+    result = hook(user_message="merge these pdf files")
+    assert result is not None
+    line = next(l for l in result["context"].splitlines() if l.startswith("- pdf:"))
+    assert "archived" not in line and "已归档" not in line
