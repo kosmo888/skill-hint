@@ -1,6 +1,6 @@
 [project]
 name = "hermes-skill-hint"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local-first, zero-dependency skill discovery for Hermes Agent: BM25 over your skill library, injected only on a confident match."
 readme = "README.md"
 requires-python = ">=3.10"
