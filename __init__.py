@@ -10,7 +10,7 @@ redone by hand.
 
 What it does
 ------------
-On every ``pre_llm_call`` (once per user turn, not inside tool loops) it runs
+On every turn start (once per user turn, not inside tool loops) it runs
 a local BM25 query over the skill library and, only when something clearly
 matches, appends a few lines of context naming the candidate skills:
 
@@ -37,7 +37,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+from hermes_sdk import HookContext, Plugin, turn
+from hermes_sdk.hooks import AddContext, TurnInput
+
 logger = logging.getLogger(__name__)
+
+plugin = Plugin()
 
 _PLUGIN_DIR = Path(__file__).resolve().parent
 
@@ -87,7 +92,7 @@ def _hermes_home() -> Path:
 
 
 class _Config:
-    """Values resolved once at register(): plugin settings, then env override."""
+    """Values resolved from plugin settings, then env override."""
 
     def __init__(self, raw: dict[str, Any] | None = None) -> None:
         cfg = dict(_DEFAULTS)
@@ -143,9 +148,9 @@ def _as_float(value: Any, default: float) -> float:
         return default
 
 
-def _collect_config(ctx: Any) -> dict[str, Any]:
+def _collect_config(services: Any) -> dict[str, Any]:
     raw: dict[str, Any] = {}
-    getter = getattr(ctx, "get_config", None)
+    getter = getattr(getattr(services, "settings", None), "get", None)
     if callable(getter):
         for key in _DEFAULTS:
             try:
@@ -222,7 +227,7 @@ class _IndexCache:
 
 _CACHE: _IndexCache | None = None
 _CONFIG: _Config | None = None
-_CTX: Any = None
+_SERVICES: Any = None
 _CFG_MTIME: float = 0.0
 
 
@@ -238,22 +243,24 @@ def _config_stamp() -> float:
         return 0.0
 
 
-def _refresh_if_config_changed() -> None:
-    """Re-read settings when config.yaml changes.
+def _ensure_config(services: Any) -> _Config | None:
+    """Resolve plugin settings on first use and re-read them when config.yaml changes.
 
-    register() runs once per process, so a settings edit would otherwise need a
-    gateway restart to land. One stat() per turn is cheaper than that.
+    The hook fires on every turn, so a settings edit must not need a gateway
+    restart to land. One stat() per turn is cheaper than that.
     """
-    global _CONFIG, _CACHE, _CFG_MTIME
+    global _CONFIG, _CACHE, _SERVICES, _CFG_MTIME
     try:
         stamp = _config_stamp()
-        if not stamp or stamp == _CFG_MTIME or _CTX is None:
-            return
+        if services is _SERVICES and _CONFIG is not None and (not stamp or stamp == _CFG_MTIME):
+            return _CONFIG
+        _SERVICES = services
         _CFG_MTIME = stamp
-        _CONFIG = _Config(_collect_config(_CTX))
+        _CONFIG = _Config(_collect_config(services))
         _CACHE = _IndexCache(_CONFIG)
     except Exception:
         logger.debug("skill-hint: config refresh failed", exc_info=True)
+    return _CONFIG
 
 
 # ── hook ──────────────────────────────────────────────────────────────────
@@ -279,16 +286,16 @@ def _extract_text(message: Any) -> str:
     return ""
 
 
-def _on_pre_llm_call(**kwargs: Any):
-    _refresh_if_config_changed()
-    cfg = _CONFIG
+@plugin.on(turn.before_start)
+def _on_pre_llm_call(ctx: HookContext, event: TurnInput) -> AddContext | None:
+    cfg = _ensure_config(ctx.services)
     cache = _CACHE
     if cfg is None or cache is None or not cfg.enabled:
         return None
     try:
-        if kwargs.get("parent_session_id"):
+        if event.parent_session_id:
             return None  # subagent: the parent turn already carries the hint
-        text = _extract_text(kwargs.get("user_message")).strip()
+        text = _extract_text(event.user_message).strip()
         if len(text) < 4 or text.lower().strip("。.!?！？ ") in _TRIVIAL:
             return None
         if text.startswith("/"):  # slash commands go to the command handler
@@ -321,17 +328,7 @@ def _on_pre_llm_call(**kwargs: Any):
             budget -= len(line) + 1
         if len(lines) == 1:
             return None
-        return {"context": "\n".join(lines)}
+        return AddContext(text="\n".join(lines))
     except Exception:
         logger.warning("skill-hint: pre_llm_call failed", exc_info=True)
         return None
-
-
-def register(ctx: Any) -> None:
-    global _CACHE, _CONFIG, _CTX, _CFG_MTIME
-    _CTX = ctx
-    _CFG_MTIME = _config_stamp()
-    _CONFIG = _Config(_collect_config(ctx))
-    _CACHE = _IndexCache(_CONFIG)
-    ctx.register_hook("pre_llm_call", _on_pre_llm_call)
-    logger.debug("skill-hint registered (enabled=%s, ttl=%ss)", _CONFIG.enabled, _CONFIG.index_ttl)

@@ -24,9 +24,16 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install test deps only
-        run: python -m pip install --upgrade pip pytest
+        run: python -m pip install --upgrade pip pytest pydantic
+      # The plugin imports hermes_sdk (shipped by Hermes core). Pull just that
+      # package from current main; tests drive the plugin through its TestHost.
+      - name: Fetch hermes_sdk from Hermes core
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/NousResearch/hermes-agent.git "$RUNNER_TEMP/hermes-agent"
+          git -C "$RUNNER_TEMP/hermes-agent" sparse-checkout set hermes_sdk
+          echo "HERMES_SDK_PARENT=$RUNNER_TEMP/hermes-agent" >> "$GITHUB_ENV"
       - name: Run unit tests
-        run: python -m pytest tests -q
+        run: PYTHONPATH="$HERMES_SDK_PARENT" python -m pytest tests -q
 
   manifest:
     name: manifest + no-dependency check
@@ -60,16 +67,17 @@ jobs:
               problems.append("name must be skill-hint")
           if m.get("hooks") != ["pre_llm_call"]:
               problems.append("hooks must be exactly [pre_llm_call]")
+          if m.get("provides_hooks") != ["pre_llm_call"]:
+              problems.append("provides_hooks must be exactly [pre_llm_call]")
           if set(m.get("provides_tools") or ()):
               problems.append("plugin must not register tools")
           if set(m.get("requires_env") or ()):
               problems.append("plugin must not require env vars")
 
-          # every registered hook must appear in the source
+          # the plugin goes through the Python plugin SDK, not legacy register(ctx)
           src = (root / "__init__.py").read_text(encoding="utf-8")
-          for hook in m.get("hooks") or ():
-              if hook not in src:
-                  problems.append(f"hook {hook} declared but not referenced in __init__.py")
+          if "from hermes_sdk import" not in src or "@plugin.on(turn.before_start)" not in src:
+              problems.append("hook must be declared through hermes_sdk (turn.before_start)")
 
           # standard library only, for the plugin runtime (root modules + scripts/).
           # demo/render_demo.py is a build-time asset generator, not shipped runtime
@@ -78,7 +86,7 @@ jobs:
           for path in list(root.glob("*.py")) + list(root.glob("scripts/*.py")):
               for match in re.finditer(r"^\s*(?:import|from)\s+([a-zA-Z_][\w.]*)", path.read_text(encoding="utf-8"), re.M):
                   top = match.group(1).split(".")[0]
-                  if top in stdlib_ok or top in {"skill_matcher"} or top == path.stem:
+                  if top in stdlib_ok or top in {"skill_matcher", "hermes_sdk"} or top == path.stem:
                       continue
                   problems.append(f"{path}: non-stdlib import {top!r}")
 

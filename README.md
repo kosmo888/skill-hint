@@ -55,7 +55,7 @@ hermes plugins install /path/to/skill-hint
 hermes plugins enable skill-hint
 ```
 
-Requires `hermes >= 0.22.0`. Python standard library only: no dependencies to resolve, no
+Requires `hermes >= 1.1.0` (it uses the Hermes Python plugin SDK). The matcher is Python standard library only: no dependencies to resolve, no
 virtualenv to poison.
 
 ## Configuration

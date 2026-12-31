@@ -1,5 +1,5 @@
 name: skill-hint
-version: "1.1.0"
+version: "1.2.0"
 manifest_version: 2
 api_version: 1
 kind: standalone
@@ -16,7 +16,7 @@ description: >-
 author: Wendong Li
 license: MIT
 homepage: https://github.com/kosmo888/skill-hint
-requires_hermes: ">=0.22.0"
+requires_hermes: ">=1.1.0"
 tags: [skills, routing, discovery, local-first, bm25]
 hooks:
   - pre_llm_call
